@@ -49,6 +49,7 @@ class MotionBlindsDevice(PollingDevice):
         self._multicast = None
         self._blinds: dict[str, Any] = {}
         self._lock: asyncio.Lock = asyncio.Lock()
+        self._lifecycle_lock: asyncio.Lock = asyncio.Lock()
         self._state: str = STATE_UNAVAILABLE
         self._connected_once = False
         self._last_attempt = 0.0
@@ -97,6 +98,10 @@ class MotionBlindsDevice(PollingDevice):
         return self._meta.get(mac, {})
 
     # -- connection lifecycle ------------------------------------------
+    async def connect(self) -> bool:
+        async with self._lifecycle_lock:
+            return await super().connect()
+
     async def establish_connection(self):
         """Connect to the gateway; never raises (see module docstring)."""
         for attempt in range(1, _CONNECT_ATTEMPTS + 1):
@@ -206,12 +211,13 @@ class MotionBlindsDevice(PollingDevice):
         self.push_update()
 
     async def disconnect(self) -> None:
-        async with self._lock:
-            await self._stop_multicast()
-            self._gateway = None
-            self._blinds = {}
-        self._state = STATE_UNAVAILABLE
-        await super().disconnect()
+        async with self._lifecycle_lock:
+            async with self._lock:
+                await self._stop_multicast()
+                self._gateway = None
+                self._blinds = {}
+            self._state = STATE_UNAVAILABLE
+            await super().disconnect()
 
     # -- state conversion ----------------------------------------------
     def _refresh_cache(self) -> None:
